@@ -1,0 +1,18 @@
+[project]
+name = "openbook-embeddings"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.12"
+dependencies = [
+    "accelerate>=1.14.0",
+    "django>=6.0.6",
+    "einops>=0.8.2",
+    "pillow>=12.2.0",
+    "pymupdf>=1.27.2.3",
+    "qdrant-client>=1.18.0",
+    "qwen-vl-utils>=0.0.14",
+    "sentencepiece>=0.2.1",
+    "torch>=2.12.1",
+    "torchvision>=0.27.1",
+    "transformers>=5.12.1",
+]

@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OpenBook Embeddings</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .progress-fill { transition: width 0.4s ease; }
+    @keyframes pulse-dot { 0%,100%{opacity:1} 50%{opacity:.3} }
+    .pulse-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
+  </style>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen" style="font-family: ui-monospace, 'Cascadia Code', monospace;">
+
+<!-- ── Header ────────────────────────────────────────────────────── -->
+<header class="border-b border-gray-800 px-6 py-4">
+  <div class="max-w-5xl mx-auto flex items-center justify-between">
+    <div>
+      <h1 class="text-lg font-bold text-blue-400 tracking-tight">OpenBook Embeddings</h1>
+      <p class="text-xs text-gray-500 mt-0.5">{{ pdf_name }}</p>
+    </div>
+    <div class="flex items-center gap-2 text-xs text-gray-500">
+      <span id="qdrant-dot" class="inline-block w-2 h-2 rounded-full bg-gray-600"></span>
+      <span>Qdrant · 10.0.10.65:6333</span>
+    </div>
+  </div>
+</header>
+
+<!-- ── Main ──────────────────────────────────────────────────────── -->
+<main class="max-w-5xl mx-auto px-6 py-8 space-y-5">
+
+  <!-- ── Step 1 · Snapshots ─────────────────────────────────────── -->
+  <section class="bg-gray-900 rounded-2xl border border-gray-800 p-6">
+    <div class="flex items-center justify-between mb-5">
+      <div class="flex items-center gap-3">
+        <span class="bg-blue-600 text-white text-xs font-bold px-2 py-0.5 rounded">01</span>
+        <h2 class="font-semibold text-base">PDF Snapshots</h2>
+      </div>
+      <div id="snap-badge"
+           class="text-xs px-3 py-1 rounded-full {% if snaps_exist %}bg-green-900/60 text-green-300{% else %}bg-gray-800 text-gray-400{% endif %}">
+        {% if snaps_exist %}{{ snap_count }} pages ready{% else %}Not generated{% endif %}
+      </div>
+    </div>
+
+    <!-- Progress -->
+    <div id="snap-progress-wrap" class="hidden mb-4">
+      <div class="flex justify-between text-xs text-gray-400 mb-1">
+        <span id="snap-msg" class="truncate">Rendering…</span>
+        <span id="snap-pct" class="ml-2 shrink-0">0%</span>
+      </div>
+      <div class="bg-gray-800 rounded-full h-1.5">
+        <div id="snap-bar" class="bg-blue-500 h-1.5 rounded-full progress-fill" style="width:0%"></div>
+      </div>
+    </div>
+
+    <!-- Thumbnails -->
+    <div id="snap-thumbs" class="flex gap-2 flex-wrap mb-5 {% if not snaps_exist %}hidden{% endif %}"></div>
+
+    <div class="flex items-center gap-4">
+      <button id="snap-btn" onclick="createSnapshots()"
+              class="{% if snaps_exist %}bg-gray-700 hover:bg-gray-600{% else %}bg-blue-600 hover:bg-blue-500{% endif %} text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors">
+        {% if snaps_exist %}Regenerate Snapshots{% else %}Generate Snapshots{% endif %}
+      </button>
+      <span class="text-xs text-gray-600">Renders each page at 150 DPI → <code class="text-gray-500">snaps/</code></span>
+    </div>
+  </section>
+
+  <!-- ── Step 2 · Embeddings ────────────────────────────────────── -->
+  <section class="bg-gray-900 rounded-2xl border border-gray-800 p-6">
+    <div class="flex items-center gap-3 mb-5">
+      <span class="bg-purple-600 text-white text-xs font-bold px-2 py-0.5 rounded">02</span>
+      <h2 class="font-semibold text-base">Compute Embeddings</h2>
+    </div>
+
+    <label class="block text-xs text-gray-500 uppercase tracking-wider mb-2">Embedding Model</label>
+    <select id="model-sel"
+            class="bg-gray-800 border border-gray-700 text-gray-100 rounded-lg px-4 py-2.5 w-full text-sm mb-5
+                   focus:outline-none focus:border-purple-500 cursor-pointer">
+      {% for m in models %}
+      <option value="{{ m.id }}" data-dim="{{ m.dim }}">{{ m.name }} — {{ m.description }}</option>
+      {% endfor %}
+    </select>
+
+    <!-- Progress -->
+    <div id="embed-progress-wrap" class="hidden mb-4">
+      <div class="flex justify-between text-xs text-gray-400 mb-1">
+        <span id="embed-msg" class="truncate">Computing…</span>
+        <span id="embed-pct" class="ml-2 shrink-0">0%</span>
+      </div>
+      <div class="bg-gray-800 rounded-full h-1.5">
+        <div id="embed-bar" class="bg-purple-500 h-1.5 rounded-full progress-fill" style="width:0%"></div>
+      </div>
+    </div>
+
+    <div id="embed-done-msg" class="hidden text-xs text-green-400 mb-4"></div>
+    <div id="embed-err-msg" class="hidden text-xs text-red-400 mb-4"></div>
+
+    <button id="embed-btn" onclick="computeEmbeddings()"
+            class="bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors">
+      Compute &amp; Store Embeddings
+    </button>
+  </section>
+
+  <!-- ── Step 3 · Search ────────────────────────────────────────── -->
+  <section class="bg-gray-900 rounded-2xl border border-gray-800 p-6">
+    <div class="flex items-center gap-3 mb-5">
+      <span class="bg-emerald-600 text-white text-xs font-bold px-2 py-0.5 rounded">03</span>
+      <h2 class="font-semibold text-base">Semantic Search</h2>
+    </div>
+
+    <div class="flex gap-2 mb-3">
+      <input id="search-input" type="text"
+             placeholder="e.g. Gaussian mixture models, neural networks, SVMs…"
+             onkeydown="if(event.key==='Enter') doSearch()"
+             class="flex-1 bg-gray-800 border border-gray-700 text-gray-100 rounded-lg px-4 py-2.5 text-sm
+                    focus:outline-none focus:border-emerald-500 placeholder-gray-600" />
+      <select id="search-limit"
+              class="bg-gray-800 border border-gray-700 text-gray-100 rounded-lg px-3 py-2.5 text-sm
+                     focus:outline-none focus:border-emerald-500">
+        <option value="5">Top 5</option>
+        <option value="10">Top 10</option>
+        <option value="20">Top 20</option>
+      </select>
+      <button onclick="doSearch()"
+              class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-5 py-2 rounded-lg
+                     transition-colors whitespace-nowrap">
+        Search
+      </button>
+    </div>
+
+    <!-- Model used for search -->
+    <div class="mb-4">
+      <label class="text-xs text-gray-500 uppercase tracking-wider mr-2">Search using:</label>
+      <select id="search-model-sel"
+              class="bg-gray-800 border border-gray-700 text-gray-400 rounded-lg px-3 py-1.5 text-xs
+                     focus:outline-none focus:border-emerald-500">
+        {% for m in models %}
+        <option value="{{ m.id }}">{{ m.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div id="search-err" class="hidden text-xs text-red-400 mb-3"></div>
+    <div id="search-loading" class="hidden text-xs text-gray-400 mb-3 flex items-center gap-2">
+      <span class="pulse-dot inline-block w-1.5 h-1.5 bg-emerald-400 rounded-full"></span>Searching…
+    </div>
+
+    <div id="search-results" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3"></div>
+  </section>
+
+</main>
+
+<script>
+// ── Init ───────────────────────────────────────────────────────────
+{% if snaps_exist %}loadThumbnails();{% endif %}
+checkQdrant();
+
+// ── Qdrant ping ────────────────────────────────────────────────────
+async function checkQdrant() {
+  try {
+    const r = await fetch('/api/snap-status/');
+    if (r.ok) document.getElementById('qdrant-dot').className =
+      'inline-block w-2 h-2 rounded-full bg-green-500';
+  } catch {}
+}
+
+// ── Thumbnails ─────────────────────────────────────────────────────
+async function loadThumbnails() {
+  const r = await fetch('/api/snap-status/');
+  const d = await r.json();
+  if (!d.exists) return;
+  const el = document.getElementById('snap-thumbs');
+  el.innerHTML = d.snaps.map(s =>
+    `<img src="/snaps/${s}" class="h-16 w-auto rounded border border-gray-700 object-contain"
+          title="${s}" loading="lazy">`
+  ).join('') + (d.count > 12
+    ? `<div class="flex items-center justify-center text-xs text-gray-500 px-2">+${d.count - 12} more</div>`
+    : '');
+  el.classList.remove('hidden');
+}
+
+// ── Step 1 · Snapshots ─────────────────────────────────────────────
+let snapPoll = null;
+
+async function createSnapshots() {
+  const btn = document.getElementById('snap-btn');
+  btn.disabled = true;
+  btn.textContent = 'Rendering…';
+  document.getElementById('snap-progress-wrap').classList.remove('hidden');
+
+  const r = await fetch('/api/create-snapshots/', { method: 'POST' });
+  const d = await r.json();
+  if (d.success) {
+    snapPoll = setInterval(pollSnap, 800);
+  } else {
+    setSnapError(d.error);
+    btn.disabled = false;
+  }
+}
+
+async function pollSnap() {
+  const r = await fetch('/api/snapshot-progress/');
+  const d = await r.json();
+  const pct = d.total > 0 ? Math.round(d.current / d.total * 100) : 0;
+  document.getElementById('snap-bar').style.width = pct + '%';
+  document.getElementById('snap-pct').textContent = pct + '%';
+  document.getElementById('snap-msg').textContent = d.message;
+
+  if (d.status === 'done') {
+    clearInterval(snapPoll);
+    const badge = document.getElementById('snap-badge');
+    badge.textContent = d.total + ' pages ready';
+    badge.className = 'text-xs px-3 py-1 rounded-full bg-green-900/60 text-green-300';
+    const btn = document.getElementById('snap-btn');
+    btn.textContent = 'Regenerate Snapshots';
+    btn.disabled = false;
+    btn.className = 'bg-gray-700 hover:bg-gray-600 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors';
+    loadThumbnails();
+  } else if (d.status === 'error') {
+    clearInterval(snapPoll);
+    setSnapError(d.message);
+    document.getElementById('snap-btn').disabled = false;
+  }
+}
+
+function setSnapError(msg) {
+  document.getElementById('snap-msg').textContent = 'Error: ' + msg;
+  document.getElementById('snap-bar').className =
+    'bg-red-500 h-1.5 rounded-full progress-fill';
+}
+
+// ── Step 2 · Embeddings ────────────────────────────────────────────
+let embedPoll = null;
+
+async function computeEmbeddings() {
+  const modelId = document.getElementById('model-sel').value;
+  const btn = document.getElementById('embed-btn');
+  btn.disabled = true;
+  btn.textContent = 'Running…';
+  document.getElementById('embed-progress-wrap').classList.remove('hidden');
+  document.getElementById('embed-done-msg').classList.add('hidden');
+  document.getElementById('embed-err-msg').classList.add('hidden');
+
+  const r = await fetch('/api/compute-embeddings/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model_id: modelId }),
+  });
+  const d = await r.json();
+  if (d.success) {
+    embedPoll = setInterval(pollEmbed, 1500);
+  } else {
+    setEmbedError(d.error);
+    btn.disabled = false;
+    btn.textContent = 'Compute & Store Embeddings';
+  }
+}
+
+async function pollEmbed() {
+  const r = await fetch('/api/embedding-progress/');
+  const d = await r.json();
+  const pct = d.total > 0 ? Math.round(d.current / d.total * 100) : 0;
+  document.getElementById('embed-bar').style.width = pct + '%';
+  document.getElementById('embed-pct').textContent = pct + '%';
+  document.getElementById('embed-msg').textContent = d.message;
+
+  if (d.status === 'done') {
+    clearInterval(embedPoll);
+    const msg = document.getElementById('embed-done-msg');
+    msg.textContent = '✓ ' + d.message;
+    msg.classList.remove('hidden');
+    const btn = document.getElementById('embed-btn');
+    btn.textContent = 'Compute & Store Embeddings';
+    btn.disabled = false;
+    // sync search model selector
+    const modelId = document.getElementById('model-sel').value;
+    document.getElementById('search-model-sel').value = modelId;
+  } else if (d.status === 'error') {
+    clearInterval(embedPoll);
+    setEmbedError(d.message);
+    document.getElementById('embed-btn').disabled = false;
+    document.getElementById('embed-btn').textContent = 'Compute & Store Embeddings';
+  }
+}
+
+function setEmbedError(msg) {
+  const el = document.getElementById('embed-err-msg');
+  el.textContent = 'Error: ' + msg;
+  el.classList.remove('hidden');
+}
+
+// ── Step 3 · Search ────────────────────────────────────────────────
+async function doSearch() {
+  const query = document.getElementById('search-input').value.trim();
+  if (!query) return;
+  const modelId = document.getElementById('search-model-sel').value;
+  const limit = parseInt(document.getElementById('search-limit').value);
+
+  document.getElementById('search-err').classList.add('hidden');
+  document.getElementById('search-loading').classList.remove('hidden');
+  document.getElementById('search-results').innerHTML = '';
+
+  try {
+    const r = await fetch('/api/search/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, model_id: modelId, limit }),
+    });
+    const d = await r.json();
+    document.getElementById('search-loading').classList.add('hidden');
+
+    if (d.error) {
+      const el = document.getElementById('search-err');
+      el.textContent = d.error;
+      el.classList.remove('hidden');
+      return;
+    }
+
+    if (!d.results || d.results.length === 0) {
+      document.getElementById('search-results').innerHTML =
+        '<p class="text-xs text-gray-500 col-span-5">No results found.</p>';
+      return;
+    }
+
+    document.getElementById('search-results').innerHTML = d.results.map(res => `
+      <div class="bg-gray-800 rounded-xl overflow-hidden border border-gray-700
+                  hover:border-emerald-500 transition-colors cursor-pointer group"
+           onclick="window.open('${res.image_path}','_blank')">
+        <div class="relative bg-gray-900">
+          <img src="${res.image_path}" loading="lazy"
+               class="w-full object-contain group-hover:opacity-90 transition-opacity"
+               style="max-height:160px;">
+          <div class="absolute top-1.5 right-1.5 bg-black/75 text-emerald-400 text-xs
+                      font-semibold px-1.5 py-0.5 rounded">
+            ${(res.score * 100).toFixed(1)}%
+          </div>
+        </div>
+        <div class="p-2.5">
+          <div class="text-xs font-semibold text-gray-200">Page ${res.page_num}</div>
+          <div class="text-xs text-gray-600 truncate mt-0.5">${(res.model_id || '').split('/').pop()}</div>
+        </div>
+      </div>
+    `).join('');
+  } catch (e) {
+    document.getElementById('search-loading').classList.add('hidden');
+    const el = document.getElementById('search-err');
+    el.textContent = 'Network error: ' + e.message;
+    el.classList.remove('hidden');
+  }
+}
+</script>
+</body>
+</html>
